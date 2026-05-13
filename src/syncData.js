@@ -24,7 +24,35 @@ function stripComments(str) {
 }
 
 function menuItemId(item) {
-  return `${item.restaurant}_${item.name}`.toLowerCase().replace(/[^a-z0-9_-]/g, "_");
+  return `${item.restaurant}_${item.category}_${item.name}`.toLowerCase().replace(/[^a-z0-9_-]/g, "_");
+}
+
+// Normalize the nested Christina's-style format into the standard flat format.
+// Detects: { restaurant: {}, menu: { dinner, brunch_and_lunch, kids_menu, sides, beverages } }
+function normalizeNestedFormat(content) {
+  const r = content.restaurant;
+  const restaurantId = r.name.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim().split(/\s+/)[0];
+  const sourceUrl = r.sourceUrl || r.website || "";
+
+  const restaurants = [{ id: restaurantId, name: r.name, address: r.address, phone: r.phone, sourceUrl }];
+  const menuItems = [];
+
+  const addItems = (items, category) => {
+    for (const item of items) {
+      if (item.name && item.price != null) {
+        menuItems.push({ restaurant: restaurantId, category, name: item.name, price: item.price, itemSourceUrl: sourceUrl });
+      }
+    }
+  };
+
+  const menu = content.menu;
+  for (const section of (menu.dinner || []))           addItems(section.items, `${section.category} (In-House)`);
+  for (const section of (menu.brunch_and_lunch || [])) addItems(section.items, `${section.category} (In-House)`);
+  if (menu.kids_menu) addItems(menu.kids_menu,  "Kids Menu (In-House)");
+  if (menu.sides)     addItems(menu.sides,      "Sides (In-House)");
+  if (menu.beverages) addItems(menu.beverages,  "Beverages (In-House)");
+
+  return { restaurants, menuItems };
 }
 
 async function importData() {
@@ -37,7 +65,12 @@ async function importData() {
       console.log(`  Skipping ${file} (empty)`);
       continue;
     }
-    const content = JSON.parse(stripComments(raw));
+    let content = JSON.parse(stripComments(raw));
+
+    // Normalize alternative nested format
+    if (content.restaurant && content.menu && !content.restaurants) {
+      content = normalizeNestedFormat(content);
+    }
 
     if (content.restaurants) {
       for (const res of content.restaurants) {
